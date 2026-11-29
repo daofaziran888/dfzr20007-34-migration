@@ -31,6 +31,8 @@
 cd backend
 python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 ./run.sh
+# 场景演练：v2 上线后的迁移、回执、到点与派船
+.venv/bin/python tests/scenario_v2_demo.py
 ```
 
 健康检查：`curl http://127.0.0.1:8000/api/health`
@@ -76,3 +78,37 @@ npm run dev
   `frontend/src/domain/<模块>.ts`，用于承载各模块的业务规则。
 - 列表接口统一返回 `{ items, total, page, size }`，动作接口统一返回 `{ ok, message }`。
 - 状态流转只允许在 `app/services` 里改，路由层不做业务判断。
+
+## 采样点位 v2 坐标接口
+
+旧页面的 `sample_point` 资源与字段保持不变（`点位坐标` 仍是留存标签），
+v2 坐标能力挂在 `/api/v2` 下，迁移数据不新增业务模块。
+
+| 接口 | 说明 |
+| --- | --- |
+| `GET /api/v2/sample-points` | 点位 v2 视图：经纬度、坐标系、坐标状态、身份指纹 |
+| `GET /api/v2/sample-points/{id}` | 点位详情，含迁移回执、现场测绘和旧页面详情 |
+| `POST /api/v2/sample-points/{id}/migrate` | 办理单点迁移，幂等，返回迁移回执 |
+| `POST /api/v2/migrations` | 批量办理迁移（管理员） |
+| `GET /api/v2/migrations?point_no=` | 登记员查询点位迁移回执 |
+| `POST /api/v2/migrations/{回执编号}/verify` | 重复核对回执（重算核对码并累计复核次数） |
+| `GET/POST /api/v2/sample-points/{id}/legacy` | 旧页面按旧结构读取/留存标签 |
+| `GET/POST /api/v2/sample-points/{id}/surveys` | 现场测绘（迁址前/迁址后，需现场签收） |
+| `POST /api/v2/sample-points/{id}/surveys/adopt` | 采纳某次测绘并刷新回执 |
+| `GET /api/v2/sample-points/{id}/deployment-eligibility` | 坐标能否用于新布点 |
+| `POST /api/v2/tasks` | 旧页面/v2 提交采样任务，按点位编号绑定同一对象 |
+| `POST /api/v2/tasks/{原任务编号}/arrivals` | 到点回执记在原任务上 |
+| `GET /api/v2/tasks/{任务编号}/reconcile` | 复核航迹按哪次测绘核销、未采位置是否再派 |
+| `POST /api/v2/dispatches` | 新版向新址派船（必须采纳迁址后测绘） |
+| `POST /api/v2/water-quality` | 按迁移回执登记检测，记录采样时坐标状态 |
+| `GET /api/v2/water-quality/{id}/reconcile` | 历史检测按原采样点编号复核 |
+
+迁移规则：
+
+- `N31.42 E120.22` 一类旧坐标串会严格解析并折算为经纬度，未注明坐标系按 WGS84。
+- `海河-07` 一类占位标签记为「未定位」，不推算经纬度。
+- 越界或无法严格解析的数值记为「校验失败」，不折算成有效经纬度。
+- 已现场测绘的点位不会被旧版标签覆盖，也不会因标签重送另建对象。
+- 同一「点位编号」在旧页面与 v2 中始终指向同一个采样点（可用身份指纹比对）。
+- 现场测绘需迁址前、迁址后各一次且均有现场签收，两点相距约一百米；
+  回执记录采用哪次测绘，核对码可重复校验。
